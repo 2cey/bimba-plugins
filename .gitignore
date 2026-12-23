@@ -1,0 +1,15 @@
+build/
+dist/
+.venv/
+__pycache__/
+build-log.txt
+# Private: other artists' audio and presets, our own takes, working notes. Never publish these.
+references/
+renders/
+presets/
+SPEC.md
+*.wav
+*.mp3
+*.zip
+*.fst
+!tests/*.mp3
