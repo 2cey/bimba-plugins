@@ -1,4 +1,5 @@
 #pragma once
+#include "chain.h"
 #include "engine.h"
 #include "keydetect.h"
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -32,7 +33,7 @@ public:
     const juce::String getName() const override { return "Bimba-Tune"; }
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
-    double getTailLengthSeconds() const override { return 1.5; }
+    double getTailLengthSeconds() const override { return 3.0; }
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
     void setCurrentProgram(int) override {}
@@ -59,6 +60,14 @@ public:
     bool analyseFile(const juce::File&);
     void applyKey(const bimba::KeyGuess&);
 
+    // Voice learning: a few seconds of the dry input set the gate, level, tone correction and range.
+    static constexpr double voiceSeconds = 10.0;
+    void startVoiceLearn();
+    void cancelVoiceLearn() { voiceState = Learn::idle; }
+    Learn voiceLearnState() const { return voiceState.load(); }
+    float voiceProgress() const { return voiceBuffer.empty() ? 0.0f : static_cast<float>(voicePos.load()) / static_cast<float>(voiceBuffer.size()); }
+    const bimba::VoiceProfile& voiceProfile() const { return profile; }
+
     /** Message-thread upkeep: reports a latency change, analyses a finished LEARN. Runs on a timer. */
     void service();
 
@@ -74,6 +83,14 @@ private:
     void handle(const juce::MidiMessage&);
 
     bimba::Engine engine;
+    bimba::VocalChain chain;
+    float bpm = 120.0f; // from the host, for the chain's delay
+
+    std::vector<float> voiceBuffer;
+    std::atomic<size_t> voicePos { 0 };
+    std::atomic<Learn> voiceState { Learn::idle };
+    bimba::VoiceProfile profile;
+    double hostRate = 0.0;
     bimba::Range range = bimba::Range::mid;
     bimba::Mode mode = bimba::Mode::live;
     std::atomic<int> latencySamples { 0 };

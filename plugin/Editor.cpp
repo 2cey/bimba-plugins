@@ -61,7 +61,10 @@ BimbaPanel::BimbaPanel(BimbaProcessor& p) : processor(p) {
         addKnob(knobs[9 + i], juce::String(harmonyIds[i]) + "_level", {}, { x + 3, 604, 57, 74 });
     }
     addKnob(knobs[13], "spread", "SPREAD", { 1274, 590, 60, 90 });
-    addKnob(knobs[14], "tone", "REF SOUND", { 1212, 394, 118, 104 });
+    addKnob(knobs[14], "tone", "VOCAL CHAIN", { 1212, 394, 118, 104 });
+    addKnob(knobs[15], "gate", "GATE", { 14, 434, 74, 76 });
+    addKnob(knobs[16], "flange", "FLANGER", { 91, 434, 74, 76 });
+    addKnob(knobs[17], "delay", "DELAY", { 168, 434, 74, 76 });
 
     presetBox.addItemList(BimbaProcessor::presetNames, 1);
     presetBox.setSelectedItemIndex(processor.presetIndex(), juce::dontSendNotification);
@@ -89,6 +92,14 @@ BimbaPanel::BimbaPanel(BimbaProcessor& p) : processor(p) {
             say("Play the beat for 12 seconds");
         }
     };
+    voiceButton.onClick = [this] {
+        if (processor.voiceLearnState() == BimbaProcessor::Learn::listening) {
+            processor.cancelVoiceLearn();
+        } else {
+            processor.startVoiceLearn();
+            say("Sing or rap for 10 seconds, with pauses");
+        }
+    };
     modeButton.onClick = [this] {
         processor.undo.beginNewTransaction();
         processor.setParam("mode", processor.param("mode") > 0.5f ? 0.0f : 1.0f);
@@ -103,7 +114,8 @@ BimbaPanel::BimbaPanel(BimbaProcessor& p) : processor(p) {
         { &learnButton, { 262, 523, 118, 28 } }, { &scaleBox, { 390, 523, 150, 28 } }, { &rangeBox, { 550, 523, 112, 28 } },
         { &modeButton, { 672, 523, 92, 28 } }, { &latencyLabel, { 768, 523, 150, 28 } }, { &undoButton, { 930, 523, 58, 28 } },
         { &redoButton, { 992, 523, 58, 28 } }, { &aButton, { 1066, 523, 34, 28 } }, { &bButton, { 1104, 523, 34, 28 } },
-        { &bypassButton, { 1230, 523, 100, 28 } }, { &statusLabel, { 1020, 682, 312, 24 } }
+        { &bypassButton, { 1230, 523, 100, 28 } }, { &statusLabel, { 1020, 682, 312, 24 } },
+        { &voiceButton, { 14, 408, 228, 24 } }
     };
     for (const auto& [component, bounds] : places) {
         component->setBounds(bounds);
@@ -136,7 +148,8 @@ void BimbaPanel::addKnob(Knob& knob, const juce::String& id, const juce::String&
     // Set after the attachment, which installs its own formatting.
     const int decimals = id == "formant" || id.endsWith("gain") ? 1 : 0;
     const auto unit = parameter->getLabel();
-    knob.slider.textFromValueFunction = [decimals, unit](double value) {
+    knob.slider.textFromValueFunction = [decimals, unit, gate = id == "gate"](double value) {
+        if (gate && value <= -79.5) return juce::String("OFF");
         const auto number = decimals > 0 ? juce::String(value, decimals) : juce::String(juce::roundToInt(value));
         return unit == "%" ? number + unit : number + " " + unit;
     };
@@ -179,10 +192,19 @@ void BimbaPanel::tick() {
     learnButton.setToggleState(learn == BimbaProcessor::Learn::listening, juce::dontSendNotification);
     learnButton.setButtonText(learn == BimbaProcessor::Learn::listening
                                   ? "LISTENING " + juce::String(juce::roundToInt(processor.learnProgress() * 100.0f)) + "%"
-                                  : juce::String("LEARN"));
+                                  : juce::String("LEARN KEY"));
     if (learn == BimbaProcessor::Learn::ready) {
         processor.cancelLearn();
         showKeyGuesses();
+    }
+    const auto voice = processor.voiceLearnState();
+    voiceButton.setToggleState(voice == BimbaProcessor::Learn::listening, juce::dontSendNotification);
+    voiceButton.setButtonText(voice == BimbaProcessor::Learn::listening
+                                  ? "LISTENING " + juce::String(juce::roundToInt(processor.voiceProgress() * 100.0f)) + "%"
+                                  : juce::String("LEARN VOICE"));
+    if (voice == BimbaProcessor::Learn::ready) {
+        say(processor.voiceProfile().valid ? "Learned your voice" : "No voice heard: play your take and retry");
+        processor.cancelVoiceLearn();
     }
     if (statusTicks > 0 && --statusTicks == 0)
         statusLabel.setText({}, juce::dontSendNotification);
@@ -242,11 +264,12 @@ void BimbaPanel::mouseUp(const juce::MouseEvent& e) {
 void BimbaPanel::paint(juce::Graphics& g) {
     g.fillAll(panelColour);
     paintArt(g);
-    const juce::Rectangle<float> tonePanel(1208.0f, 390.0f, 126.0f, 112.0f);
-    g.setColour(panelColour.withAlpha(0.92f));
-    g.fillRoundedRectangle(tonePanel, 8.0f);
-    g.setColour(pink);
-    g.drawRoundedRectangle(tonePanel, 8.0f, 1.5f);
+    for (const auto& area : { juce::Rectangle<float>(1208.0f, 390.0f, 126.0f, 112.0f), juce::Rectangle<float>(10.0f, 402.0f, 236.0f, 110.0f) }) {
+        g.setColour(panelColour.withAlpha(0.92f));
+        g.fillRoundedRectangle(area, 8.0f);
+        g.setColour(pink);
+        g.drawRoundedRectangle(area, 8.0f, 1.5f);
+    }
     g.setColour(pink);
     g.fillRect(0, artHeight, width, 2);
     g.setGradientFill(juce::ColourGradient(pink.withAlpha(0.22f), 0.0f, artHeight + 2.0f, pink.withAlpha(0.0f), 0.0f, artHeight + 30.0f, false));

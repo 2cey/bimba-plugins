@@ -33,12 +33,12 @@ private:
     std::array<juce::Image, 6> plates; // background, then the characters from back to front
     juce::Point<float> look; // smoothed viewpoint, -1..1 each way
 
-    std::array<Knob, 15> knobs;
+    std::array<Knob, 18> knobs;
     std::array<juce::TextButton, 4> harmonyButtons;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>, 4> harmonyLinks;
     juce::ComboBox presetBox, scaleBox, rangeBox;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> scaleLink, rangeLink;
-    juce::TextButton previous { "<" }, next { ">" }, learnButton { "LEARN" }, modeButton, undoButton { "UNDO" }, redoButton { "REDO" },
+    juce::TextButton previous { "<" }, next { ">" }, learnButton { "LEARN KEY" }, voiceButton { "LEARN VOICE" }, modeButton, undoButton { "UNDO" }, redoButton { "REDO" },
         aButton { "A" }, bButton { "B" }, bypassButton { "BYPASS" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassLink;
     juce::Label latencyLabel, statusLabel;

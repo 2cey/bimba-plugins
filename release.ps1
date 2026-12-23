@@ -56,6 +56,6 @@ $manifest = [Text.Encoding]::UTF8.GetBytes((@{ version = "$Version"; sha256 = (G
 
 if ($Publish) {
     gh release create "v$Version" $setup (Join-Path $dist 'update.json') (Join-Path $dist 'update.sig') --repo $repo `
-        --title "Bimba Plugins $Version" --notes "Download Bimba-Setup.exe and run it. Bimba-Tune, Bimba-Key and Bimba-Tone, VST3 for Windows 64-bit."
+        --title "Bimba Plugins $Version" --notes "Download Bimba-Setup.exe and run it. Bimba-Tune, Bimba-Key and Bimba-Tone, VST3 for Windows 64-bit. Bimba-Tune now has a vocal chain in place of Ref Sound; it starts at 100%, set VOCAL CHAIN to 0% for plain hard tune."
     if ($LASTEXITCODE) { throw 'Upload failed' }
 }

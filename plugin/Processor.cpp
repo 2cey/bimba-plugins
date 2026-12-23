@@ -29,7 +29,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout BimbaProcessor::layout() {
     number("formant", "Formant", -12, 12, 0.1f, 0, "st");
     number("detune", "Detune", -100, 100, 1, 0, "c");
     number("wide", "Wide", 0, 100, 0.1f, 0, "%");
-    number("tone", "Ref Sound", 0, 100, 0.1f, 100, "%");
+    number("tone", "Vocal Chain", 0, 100, 0.1f, 100, "%"); // the id is from 1.x projects
+    number("gate", "Noise Gate", -80, -20, 0.5f, -60, "dB");
+    number("flange", "Flanger", 0, 100, 0.1f, 100, "%");
+    number("delay", "Delay", 0, 100, 0.1f, 100, "%");
+    number("voice_db", "Voice Level", -60, 0, 0.1f, -18, "dB");
+    number("eq_low", "Low Mid Fix", -6, 6, 0.1f, 0, "dB");
+    number("eq_presence", "Presence Fix", -6, 6, 0.1f, 0, "dB");
+    number("eq_air", "Air Fix", -6, 6, 0.1f, 0, "dB");
     number("spread", "Harmony Spread", 0, 100, 0.1f, 60, "%");
     static const char* names[] = { "3rd Up", "5th Up", "3rd Down", "Octave Down" };
     static const float levels[] = { 60, 50, 60, 60 };
@@ -68,6 +75,11 @@ void BimbaProcessor::prepareToPlay(double sampleRate, int) {
     range = static_cast<bimba::Range>(static_cast<int>(param("range")));
     mode = static_cast<bimba::Mode>(static_cast<int>(param("mode")));
     engine.prepare(sampleRate, range, mode);
+    chain.prepare(sampleRate);
+    voiceState = Learn::idle;
+    voicePos = 0;
+    hostRate = sampleRate;
+    voiceBuffer.assign(static_cast<size_t>(sampleRate * voiceSeconds), 0.0f);
     latencySamples = engine.latency();
     setLatencySamples(engine.latency());
     for (auto& d : delay)
@@ -128,6 +140,14 @@ void BimbaProcessor::run(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& mid
         if (pos >= learnLength) learn = Learn::captured;
     }
 
+    if (voiceState.load() == Learn::listening) {
+        size_t pos = voicePos.load();
+        for (int i = 0; i < total && pos < voiceBuffer.size(); ++i)
+            voiceBuffer[pos++] = 0.5f * (input.getSample(0, i) + input.getSample(mono ? 0 : 1, i));
+        voicePos = pos;
+        if (pos >= voiceBuffer.size()) voiceState = Learn::captured;
+    }
+
     const auto wantRange = static_cast<bimba::Range>(static_cast<int>(param("range")));
     const auto wantMode = static_cast<bimba::Mode>(static_cast<int>(param("mode")));
     if (wantRange != range || wantMode != mode) {
@@ -147,7 +167,6 @@ void BimbaProcessor::run(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& mid
     p.keyRoot = static_cast<int>(param("key"));
     p.scale = static_cast<bimba::Scale>(static_cast<int>(param("scale")));
     p.wide = param("wide") / 100.0f;
-    p.tone = param("tone") / 100.0f;
     p.harmonySpread = param("spread") / 100.0f;
     static const juce::String on[] = { "h3up_on", "h5up_on", "h3down_on", "h8down_on" };
     static const juce::String level[] = { "h3up_level", "h5up_level", "h3down_level", "h8down_level" };
@@ -155,6 +174,17 @@ void BimbaProcessor::run(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& mid
         p.harmonyOn[i] = param(on[i]) > 0.5f;
         p.harmonyLevel[i] = param(level[i]) / 100.0f;
     }
+    bimba::ChainParams fx;
+    fx.amount = param("tone") / 100.0f;
+    fx.gateDb = param("gate");
+    fx.flange = param("flange") / 100.0f;
+    fx.delay = param("delay") / 100.0f;
+    fx.voiceDb = param("voice_db");
+    fx.toneDb = { param("eq_low"), param("eq_presence"), param("eq_air") };
+    if (auto* head = getPlayHead())
+        if (const auto now = head->getPosition())
+            if (const auto tempo = now->getBpm()) bpm = static_cast<float>(*tempo);
+    fx.bpm = bpm;
     inGain.setTargetValue(juce::Decibels::decibelsToGain(param("in_gain")));
     outGain.setTargetValue(juce::Decibels::decibelsToGain(param("out_gain")));
     bypassMix.setTargetValue(forceBypass || param("bypass") > 0.5f ? 1.0f : 0.0f);
@@ -183,6 +213,7 @@ void BimbaProcessor::run(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& mid
             inPeak = juce::jmax(inPeak, std::abs(l * g));
         }
         engine.process(workL.data(), workR.data(), workL.data(), workR.data(), count, p);
+        chain.process(workL.data(), workR.data(), count, fx);
 
         float* outL = output.getWritePointer(0, start);
         float* outR = output.getWritePointer(1, start);
@@ -216,6 +247,27 @@ void BimbaProcessor::service() {
         result = bimba::analyseKey(learnBuffer.data(), learnBuffer.size(), learnRate);
         learn = Learn::ready;
     }
+    if (voiceState.load() == Learn::captured) {
+        // shortcut: analysed on the message thread, well under a second for 10 s of audio.
+        profile = bimba::learnVoice(voiceBuffer.data(), voiceBuffer.size(), hostRate);
+        if (profile.valid) {
+            undo.beginNewTransaction("learn voice");
+            const float gain = param("in_gain"); // the chain hears the voice after the input gain
+            setParam("gate", profile.gateDb + gain);
+            setParam("voice_db", profile.levelDb + gain);
+            setParam("eq_low", profile.toneDb[0]);
+            setParam("eq_presence", profile.toneDb[1]);
+            setParam("eq_air", profile.toneDb[2]);
+            setParam("range", static_cast<float>(profile.range));
+        }
+        voiceState = Learn::ready;
+    }
+}
+
+void BimbaProcessor::startVoiceLearn() {
+    voiceState = Learn::idle;
+    voicePos = 0;
+    if (!voiceBuffer.empty()) voiceState = Learn::listening;
 }
 
 void BimbaProcessor::startLearn() {

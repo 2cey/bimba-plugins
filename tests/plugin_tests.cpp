@@ -248,6 +248,31 @@ static void sidechainLearn() {
     check(p.param("key") == 0.0f, "LEARN never changes the key by itself");
 }
 
+static void voiceLearn() {
+    BimbaProcessor p;
+    p.prepareToPlay(48000, 512);
+    p.startVoiceLearn();
+    juce::MidiBuffer midi;
+    juce::Random random(1);
+    for (int64_t start = 0; start < 48000 * 10; start += 512) {
+        Audio block(2, 512);
+        for (int i = 0; i < 512; ++i) {
+            const double t = static_cast<double>(start + i) / 48000.0;
+            double v = 0.001 * (random.nextDouble() - 0.5);
+            if (std::fmod(t, 2.0) < 1.2) // phrases with pauses
+                for (int harmonic = 1; harmonic <= 8; ++harmonic) v += 0.05 / harmonic * std::sin(juce::MathConstants<double>::twoPi * 100.0 * harmonic * t);
+            block.setSample(0, i, static_cast<float>(v));
+            block.setSample(1, i, static_cast<float>(v));
+        }
+        p.processBlock(block, midi);
+    }
+    check(p.voiceLearnState() == BimbaProcessor::Learn::captured, "LEARN VOICE records 10 s of input");
+    p.service();
+    check(p.voiceProfile().valid && p.param("gate") != -60.0f && p.param("voice_db") != -18.0f && p.param("range") == 0.0f,
+          "LEARN VOICE sets the gate, level and range",
+          "gate " + juce::String(p.param("gate"), 1) + " dB, level " + juce::String(p.param("voice_db"), 1) + " dB");
+}
+
 static bool snapshot(const juce::File& file, int width, int argHold) {
     auto p = make(48000);
     std::unique_ptr<juce::AudioProcessorEditor> editor(p->createEditor());
@@ -312,6 +337,7 @@ int main(int argc, char** argv) {
     state();
     midiAndRates();
     sidechainLearn();
+    voiceLearn();
     std::printf("\n%d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;
 }

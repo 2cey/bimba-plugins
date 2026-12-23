@@ -32,21 +32,25 @@ with it. Anyone who gets that file can push programs to every installed copy.
 
 ## Quick start
 
-- The default preset is **MAX ROBOTIC**: Speed 0 ms, Amount 100%, Ref Sound 100%.
+- The default preset is **MAX ROBOTIC**: Speed 0 ms, Amount 100%, Vocal Chain 100%.
 - Set the key with the **KEY** badge. A wrong key is the usual reason it sounds wrong.
 - Deep voice: set **Voice Range** to **Low voice**. Mid voice cannot follow notes under 100 Hz.
 - **LIVE** for recording (10.5 ms latency on Mid, 14.8 ms on Low). **QUALITY** for mixdown (80 ms,
   compensated by FL).
 - Double-click resets a knob. Ctrl-drag moves it finely.
 
-## Ref Sound
+## Vocal chain
 
-The **REF SOUND** knob (under the MAX badge) gives the tuned voice the tone, squash and room of the
-six reference vocals: low end cut, a large presence and air boost, compression with a peak
-limiter, and a short wide reverb. 0% is plain hard tune.
+One plugin on the raw vocal track: noise gate, flanger, two EQs, de-esser, compressor, loudness glue,
+ping-pong delay and limiter, after the tune. No distortion effect. **VOCAL CHAIN** (under the MAX
+badge) sets how much; 0% is plain hard tune. **GATE**, **FLANGER** and **DELAY** are on the left.
+The delay follows the project tempo.
 
-It already does the job of an EQ, compressor and reverb after the plugin. With your own chain after
-Bimba-Tune, turn it down.
+**LEARN VOICE:** click it, then play or record 10 seconds of the take with some pauses. It sets the
+gate from your background noise, the level from how loud you are, the voice range from your pitch
+and a small EQ correction. Click it again for a new microphone or room.
+
+Remove your own EQ, compressor, limiter and delay from the mixer slot, or they act twice.
 
 ## Bimba-Key (key, BPM and detune)
 
@@ -74,7 +78,7 @@ Bimba-Tune: Low voice reaches 70 to 350 Hz. It adds no tone, reverb or compressi
 ## Find the key of a beat
 
 Either drop the beat's WAV or MP3 onto the plugin, or route the beat to the sidechain (below),
-play it and click **LEARN**. It listens for 12 seconds and offers three keys with a confidence
+play it and click **LEARN KEY**. It listens for 12 seconds and offers three keys with a confidence
 figure. Nothing changes until you click one. It can also set Detune to match the beat's tuning.
 
 If dropping a file does nothing, turn on **Accept dropped files** in the plugin window's
@@ -117,7 +121,8 @@ wrapper settings.
 | Harmony Stack | 3rd up, 5th up, octave down, Wide 35% |
 | Slightly Human | Speed 35 ms, Humanize 40% |
 
-Every preset puts Ref Sound at 100%. Presets leave key, scale, range, mode and gains alone.
+Every preset puts Vocal Chain at 100%. Presets leave key, scale, range, mode, gains and the learnt
+voice alone.
 
 ## Build from source
 

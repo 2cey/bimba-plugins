@@ -1,4 +1,5 @@
 // Engine tests. Output pitch is measured by a separate autocorrelation estimator, not the engine's detector.
+#include "../dsp/chain.h"
 #include "../dsp/engine.h"
 #include "../dsp/keydetect.h"
 #include "../dsp/tone.h"
@@ -307,60 +308,72 @@ static void midiLock(double sr) {
     CHECK(f > 0 && std::abs(hzMidi(f) - 64) * 100 <= 5.0, "midi note locks the voice", "%.2f cents from E4", f > 0 ? (hzMidi(f) - 64) * 100 : 1000.0);
 }
 
-static void refSound(double sr) {
-    Signal x = voice(sr, 2.0, [](double) { return 220.0; });
-    for (size_t i = 0; i < x.size(); ++i) x[i] *= static_cast<float>(1.0 + 0.5 * std::sin(2.0 * 3.14159265358979 * 7.0 * i / sr));
-    x.resize(static_cast<size_t>(sr * 5.0), 0.0f); // three seconds of silence, to hear the room die away
-    Params p;
-    p.keyRoot = 9;
-    const Run plain = run(x, sr, p);
-    p.tone = 1.0f;
-    const Run r = run(x, sr, p);
-
-    const size_t from = static_cast<size_t>(sr), to = from + from / 2;
-    auto power = [&](const Signal& s, bool steps) { // steps: energy of the sample differences, a brightness measure
-        double sum = 0;
-        for (size_t i = from; i < to; ++i) sum += std::pow(static_cast<double>(s[i]) - (steps ? s[i - 1] : 0.0f), 2);
-        return sum;
+static void chainClean(double sr) {
+    Signal x = voice(sr, 3.0, [](double) { return 220.0; });
+    for (size_t i = 0; i < x.size(); ++i) x[i] *= 0.05f; // a quiet take
+    x.resize(static_cast<size_t>(sr * 8.0), 0.0f);
+    ChainParams p;
+    p.amount = 1.0f;
+    auto through = [&](const Signal& in, const ChainParams& params) {
+        VocalChain chain;
+        chain.prepare(sr);
+        Signal l = in, r = in;
+        for (size_t i = 0; i < in.size(); i += 512)
+            chain.process(&l[i], &r[i], static_cast<int>(std::min<size_t>(512, in.size() - i)), params);
+        return l;
     };
+    auto rms = [sr](const Signal& s, double from, double to) {
+        double sum = 0;
+        for (auto i = static_cast<size_t>(from * sr); i < static_cast<size_t>(to * sr); ++i) sum += static_cast<double>(s[i]) * s[i];
+        return 10 * std::log10(sum / ((to - from) * sr) + 1e-20);
+    };
+    const Signal out = through(x, p);
+    double peak = 0;
     bool finite = true;
-    double peak = 0, tail = 0;
-    for (size_t i = 0; i < r.out.size(); ++i) {
-        finite = finite && std::isfinite(r.out[i]);
-        peak = std::max(peak, std::abs(static_cast<double>(r.out[i])));
-        if (i >= static_cast<size_t>(sr * 4.5)) tail = std::max(tail, std::abs(static_cast<double>(r.out[i])));
+    for (const float v : out) {
+        finite = finite && std::isfinite(v);
+        peak = std::max(peak, std::abs(static_cast<double>(v)));
     }
-    const double loud = 10 * std::log10(power(r.out, false) / power(plain.out, false));
-    const double bright = 10 * std::log10((power(r.out, true) / power(r.out, false)) / (power(plain.out, true) / power(plain.out, false)));
-    const double f = measureHz(r.out, sr, from, 220.0);
-    const double cents = f > 0 ? (hzMidi(f) - 57) * 100 : 1000.0;
-    CHECK(finite && std::abs(cents) <= 8.0 && std::abs(loud) <= 6.0 && bright > 1.0 && peak < 2.0,
-          "ref sound is brighter at the same note and level", "%+.1f cents, %+.1f dB level, %+.1f dB brightness, peak %.2f", cents, loud, bright, peak);
-    CHECK(tail < 1.0e-3, "ref sound room dies away", "peak %.6f after 2.5 s of silence", tail);
-}
+    CHECK(finite && peak <= 0.9 && rms(out, 1.5, 3.0) > rms(x, 1.5, 3.0) + 8.0, "chain lifts a quiet voice under the limiter",
+          "%.1f dB in, %.1f dB out, peak %.2f", rms(x, 1.5, 3.0), rms(out, 1.5, 3.0), peak);
+    CHECK(rms(out, 7.0, 8.0) < -90.0, "chain echoes die away", "%.0f dB at 4 s after the voice stops", rms(out, 7.0, 8.0));
 
-// A pure tone has no overtones: any that come out were made by distortion.
-static void refSoundClean(double sr) {
-    Signal x(static_cast<size_t>(sr * 3.0));
-    for (size_t i = 0; i < x.size(); ++i) x[i] = static_cast<float>(0.2 * std::sin(2.0 * 3.14159265358979 * 220.0 * i / sr));
-    Params p;
-    p.keyRoot = 9;
-    p.tone = 1.0f;
-    const Run r = run(x, sr, p);
-    const auto from = static_cast<size_t>(sr * 2.0), count = static_cast<size_t>(sr * 0.5); // whole cycles of 220 Hz
-    auto level = [&](double hz) {
+    Signal pure(static_cast<size_t>(sr * 3.0));
+    for (size_t i = 0; i < pure.size(); ++i) pure[i] = static_cast<float>(0.2 * std::sin(2.0 * 3.14159265358979 * 220.0 * i / sr));
+    ChainParams still = p;
+    still.flange = still.delay = 0.0f;
+    const Signal toned = through(pure, still);
+    auto at = [&](double hz) { // level of one frequency over whole cycles of 220 Hz
         double re = 0, im = 0;
-        for (size_t i = 0; i < count; ++i) {
+        for (auto i = static_cast<size_t>(sr * 2.0); i < static_cast<size_t>(sr * 2.5); ++i) {
             const double a = 2.0 * 3.14159265358979 * hz * i / sr;
-            re += r.out[from + i] * std::cos(a);
-            im += r.out[from + i] * std::sin(a);
+            re += toned[i] * std::cos(a);
+            im += toned[i] * std::sin(a);
         }
         return std::sqrt(re * re + im * im);
     };
     double overtones = 0;
-    for (int h = 2; h <= 12; ++h) overtones += std::pow(level(220.0 * h), 2);
-    const double distortion = std::sqrt(overtones) / level(220.0);
-    CHECK(distortion < 0.02, "ref sound does not distort", "%.1f%% harmonic distortion on a pure tone", 100.0 * distortion);
+    for (int h = 2; h <= 12; ++h) overtones += std::pow(at(220.0 * h), 2);
+    CHECK(std::sqrt(overtones) / at(220.0) < 0.02, "chain does not distort", "%.1f%% harmonic distortion on a pure tone",
+          100.0 * std::sqrt(overtones) / at(220.0));
+
+    Signal hiss = noise(static_cast<size_t>(sr * 2.0), 0.0005f);
+    p.gateDb = -50.0f;
+    p.delay = 0.0f;
+    CHECK(rms(through(hiss, p), 1.0, 2.0) < -90.0, "gate silences the background", "%.0f dB out", rms(through(hiss, p), 1.0, 2.0));
+    p.amount = 0.0f;
+    CHECK(through(x, p) == x, "chain at zero changes nothing", "bit exact");
+}
+
+static void learning(double sr) {
+    Signal x = noise(static_cast<size_t>(sr * 6.0), 0.001f);
+    const Signal sung = voice(sr, 2.0, [](double t) { return midiHz(43.0 + 3.0 * t); }); // G2 upwards: a deep voice
+    for (size_t i = 0; i < sung.size(); ++i) x[static_cast<size_t>(sr) + i] += 0.3f * sung[i];
+    const VoiceProfile v = learnVoice(x.data(), x.size(), sr);
+    CHECK(v.valid && v.range == Range::low && v.gateDb > -65.0f && v.gateDb < v.levelDb - 19.0f, "learns a deep voice",
+          "level %.1f dB, gate %.1f dB, range %d", v.levelDb, v.gateDb, static_cast<int>(v.range));
+    const Signal quiet = noise(static_cast<size_t>(sr * 4.0), 0.001f);
+    CHECK(!learnVoice(quiet.data(), quiet.size(), sr).valid, "learns nothing from background noise", "rejected");
 }
 
 // Kick on the beat, hat on the eighths, snare on 2 and 4.
@@ -414,10 +427,19 @@ static void cpu() {
         p.harmonyOn[thirdUp] = p.harmonyOn[fifthUp] = true;
         const double full = cost(p, range);
         CHECK(full < 0.10, "cpu, wide + 2 harmonies", "range %d: %.1f%% of one core at 48 kHz / 128", static_cast<int>(range), full * 100.0);
-        p.tone = 1.0f;
-        const double shaped = cost(p, range);
-        CHECK(shaped < 0.10, "cpu, wide + 2 harmonies + ref sound", "range %d: %.1f%% of one core at 48 kHz / 128", static_cast<int>(range), shaped * 100.0);
     }
+    ChainParams params;
+    params.amount = 1.0f;
+    VocalChain chain;
+    chain.prepare(sr);
+    double best = 1e9;
+    for (int i = 0; i < 7; ++i) {
+        Signal l = x, r = x;
+        const auto start = std::chrono::steady_clock::now();
+        for (size_t at = 0; at + 128 <= l.size(); at += 128) chain.process(&l[at], &r[at], 128, params);
+        best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+    }
+    CHECK(best / 10.0 < 0.05, "cpu, vocal chain", "%.1f%% of one core at 48 kHz / 128", best * 10.0);
 }
 
 // Bimba-Tone: two sung notes with wide, off-centre vibrato come out as two dead-flat notes.
@@ -465,8 +487,8 @@ int main() {
     keyFinding(44100, 7, true, 0);
     keyFinding(48000, 3, false, 22);
     keyFinding(44100, 9, true, -31);
-    refSound(48000);
-    refSoundClean(48000);
+    chainClean(48000);
+    learning(48000);
     tempo();
     cpu();
     std::printf("\n%d failure(s)\n", failures);

@@ -47,67 +47,11 @@ int harmonyNote(int note, int steps, int root, Scale scale) {
     return k;
 }
 
-void Engine::Biquad::lowpass(double cutoff, double sampleRate) {
-    const double w = 2.0 * pi * cutoff / sampleRate, alpha = std::sin(w) / (2.0 * 0.7071), c = std::cos(w);
-    const double a0 = 1.0 + alpha;
-    b0 = b2 = static_cast<float>((1.0 - c) / 2.0 / a0);
-    b1 = static_cast<float>((1.0 - c) / a0);
-    a1 = static_cast<float>(-2.0 * c / a0);
-    a2 = static_cast<float>((1.0 - alpha) / a0);
-    z1 = z2 = 0.0f;
-}
-
-void Engine::Biquad::peak(double centre, double q, double gainDb, double sampleRate) {
-    const double w = 2.0 * pi * std::min(centre, 0.45 * sampleRate) / sampleRate, alpha = std::sin(w) / (2.0 * q);
-    const double amp = std::pow(10.0, gainDb / 40.0), a0 = 1.0 + alpha / amp;
-    b0 = static_cast<float>((1.0 + alpha * amp) / a0);
-    b1 = a1 = static_cast<float>(-2.0 * std::cos(w) / a0);
-    b2 = static_cast<float>((1.0 - alpha * amp) / a0);
-    a2 = static_cast<float>((1.0 - alpha / amp) / a0);
-    z1 = z2 = 0.0f;
-}
-
-void Engine::Biquad::highShelf(double cutoff, double gainDb, double sampleRate) {
-    const double w = 2.0 * pi * std::min(cutoff, 0.45 * sampleRate) / sampleRate, c = std::cos(w);
-    const double amp = std::pow(10.0, gainDb / 40.0), r = std::sin(w) * std::sqrt(2.0 * amp);
-    const double a0 = (amp + 1) - (amp - 1) * c + r;
-    b0 = static_cast<float>(amp * ((amp + 1) + (amp - 1) * c + r) / a0);
-    b1 = static_cast<float>(-2.0 * amp * ((amp - 1) + (amp + 1) * c) / a0);
-    b2 = static_cast<float>(amp * ((amp + 1) + (amp - 1) * c - r) / a0);
-    a1 = static_cast<float>(2.0 * ((amp - 1) - (amp + 1) * c) / a0);
-    a2 = static_cast<float>(((amp + 1) - (amp - 1) * c - r) / a0);
-    z1 = z2 = 0.0f;
-}
-
-void Engine::Biquad::highpass(double cutoff, double sampleRate) {
-    const double w = 2.0 * pi * cutoff / sampleRate, alpha = std::sin(w) / (2.0 * 0.7071), c = std::cos(w), a0 = 1.0 + alpha;
-    b0 = b2 = static_cast<float>((1.0 + c) / 2.0 / a0);
-    b1 = static_cast<float>(-(1.0 + c) / a0);
-    a1 = static_cast<float>(-2.0 * c / a0);
-    a2 = static_cast<float>((1.0 - alpha) / a0);
-    z1 = z2 = 0.0f;
-}
-
-float Engine::Biquad::tick(float x) {
-    const float y = b0 * x + z1;
-    z1 = b1 * x - a1 * y + z2;
-    z2 = b2 * x - a2 * y;
-    return y;
-}
-
 void Engine::prepare(double sampleRate, Range range, Mode mode) {
     sr = sampleRate;
     for (auto* v : { &in[0], &in[1], &mono, &dec, &wet[0], &wet[1], &wetSum, &extra[0], &extra[1] })
         v->assign(ringSize, 0.0f);
     yin.assign(8192, 0.0f);
-    // Room delays in milliseconds; the right side is a little longer, so the tail is wide.
-    static constexpr double combMs[] = { 25.3, 26.9, 29.0, 30.7 }, diffuserMs[] = { 12.6, 10.0 };
-    for (int ch = 0; ch < 2; ++ch) {
-        for (int i = 0; i < 4; ++i)
-            combs[ch][i].buffer.assign(static_cast<size_t>((combMs[i] + 0.7 * ch) * sampleRate / 1000.0), 0.0f);
-        for (int i = 0; i < 2; ++i)
-            diffusers[ch][i].buffer.assign(static_cast<size_t>((diffuserMs[i] + 0.4 * ch) * sampleRate / 1000.0), 0.0f);
-    }
     frames.assign(frameCount, {});
     marks.assign(markCount, {});
     configure(range, mode);
@@ -130,23 +74,10 @@ void Engine::configure(Range range, Mode mode) {
 void Engine::reset() {
     for (auto* v : { &in[0], &in[1], &mono, &dec, &wet[0], &wet[1], &wetSum, &extra[0], &extra[1] })
         std::fill(v->begin(), v->end(), 0.0f);
-    for (auto& f : antiAlias)
+    for (auto& f : antiAlias) {
         f.lowpass(0.4 * sr / decimation, sr);
-    // Fitted so a tuned dry take matches the median tone balance of the six reference vocals.
-    for (int ch = 0; ch < 2; ++ch) {
-        toneFilters[ch][0].highpass(217.0, sr);
-        toneFilters[ch][1].highpass(217.0, sr);
-        toneFilters[ch][2].peak(1749.0, 0.88, 10.1, sr);
-        toneFilters[ch][3].peak(3267.0, 2.0, -12.0, sr);
-        toneFilters[ch][4].highShelf(3665.0, 11.1, sr);
-        for (auto* lines : { &combs[ch][0], &combs[ch][1], &combs[ch][2], &combs[ch][3], &diffusers[ch][0], &diffusers[ch][1] }) {
-            std::fill(lines->buffer.begin(), lines->buffer.end(), 0.0f);
-            lines->at = 0;
-            lines->low = 0.0f;
-        }
+        f.clear();
     }
-    envelope = level = power = 0.0f;
-    duck = 1.0f;
 
     n = numFrames = numMarks = 0;
     chainId = octavePending = 0;
@@ -518,53 +449,6 @@ void Engine::placeExtras(int64_t emitted, const Params& p) {
     }
 }
 
-// Tone, compression and room of the reference vocals, without distortion. Works at any input level: it compresses around
-// the loudness of the voice it hears, not around a fixed threshold.
-void Engine::shapeTone(float& left, float& right, float amount) {
-    float x[2] { left, right };
-    for (int ch = 0; ch < 2; ++ch) {
-        for (auto& f : toneFilters[ch]) x[ch] = f.tick(x[ch]);
-        x[ch] *= 1.08f;
-    }
-
-    const auto coefficient = [this](double seconds) { return static_cast<float>(1.0 - std::exp(-1.0 / (seconds * sr))); };
-    const float now = 0.5f * (x[0] * x[0] + x[1] * x[1]);
-    power += (now - power) * coefficient(now > power ? 0.004 : 0.05);
-    envelope = std::sqrt(power);
-    if (envelope > 0.2f * level) // pauses do not drag the reference level down
-        level += (envelope - level) * coefficient(envelope > level ? 0.3 : 3.0);
-
-    if (level > 1.0e-6f) {
-        const float gain = std::clamp(std::pow(envelope / level + 1.0e-9f, -0.55f), 0.15f, 4.0f);
-        // Peaks are turned down, not clipped: reshaping the wave is what sounds distorted.
-        const float highest = gain * std::max(std::abs(x[0]), std::abs(x[1])), ceiling = 4.0f * level;
-        duck += (1.0f - duck) * coefficient(0.1);
-        if (highest * duck > ceiling) duck = ceiling / highest;
-        for (float& v : x) v *= gain * duck;
-    }
-
-    const float send = 0.5f * (x[0] + x[1]);
-    float* out[2] { &left, &right };
-    for (int ch = 0; ch < 2; ++ch) {
-        float tail = 0.0f;
-        for (Line& line : combs[ch]) {
-            const float y = line.buffer[line.at];
-            line.low += (y - line.low) * 0.6f;
-            line.buffer[line.at] = send + 0.82f * line.low;
-            if (++line.at == line.buffer.size()) line.at = 0;
-            tail += y;
-        }
-        tail *= 0.25f;
-        for (Line& line : diffusers[ch]) {
-            const float delayed = line.buffer[line.at], v = tail + 0.5f * delayed;
-            line.buffer[line.at] = v;
-            if (++line.at == line.buffer.size()) line.at = 0;
-            tail = delayed - 0.5f * v;
-        }
-        *out[ch] += (x[ch] + 0.4f * tail - *out[ch]) * amount;
-    }
-}
-
 void Engine::process(const float* inL, const float* inR, float* outL, float* outR, int numSamples, const Params& p) {
     for (int k = 0; k < numSamples; ++k, ++n) {
         float l = inL[k], r = inR[k];
@@ -627,8 +511,6 @@ void Engine::process(const float* inL, const float* inR, float* outL, float* out
         const float dryL = in[0][t & ringMask], dryR = in[1][t & ringMask];
         outL[k] = dryL + (wet[0][t & ringMask] * norm + extra[0][t & ringMask] - dryL) * wetGain;
         outR[k] = dryR + (wet[1][t & ringMask] * norm + extra[1][t & ringMask] - dryR) * wetGain;
-        if (p.tone > 0.0f)
-            shapeTone(outL[k], outR[k], std::min(p.tone, 1.0f));
         wet[0][t & ringMask] = wet[1][t & ringMask] = wetSum[t & ringMask] = 0.0f;
         extra[0][t & ringMask] = extra[1][t & ringMask] = 0.0f;
     }

@@ -1,5 +1,6 @@
 // Hard-tune engine: YIN detection + TD-PSOLA resynthesis. No GUI or framework dependencies.
 #pragma once
+#include "biquad.h"
 #include <cstdint>
 #include <vector>
 
@@ -21,7 +22,6 @@ int harmonyNote(int note, int steps, int root, Scale scale);
 enum Harmony { thirdUp, fifthUp, thirdDown, octaveDown, numHarmonies };
 
 struct Params {
-    float tone = 0.0f;            // 0..1, the tone, squash and room of the reference vocals
     float speedMs = 0.0f;
     float amount = 1.0f;          // 0..1
     float humanize = 0.0f;        // 0..1
@@ -66,22 +66,6 @@ private:
     struct Frame { int64_t center; float period; bool voiced; };
     struct Mark { double pos; float period; int chain; };
     static constexpr int numExtras = numHarmonies + 2; // harmonies, then two doubles
-    struct Biquad {
-        float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
-        void lowpass(double cutoff, double sampleRate);
-        void peak(double centre, double q, double gainDb, double sampleRate);
-        void highShelf(double cutoff, double gainDb, double sampleRate);
-        void highpass(double cutoff, double sampleRate);
-        float tick(float x);
-    };
-
-    struct Line { std::vector<float> buffer; size_t at = 0; float low = 0.0f; }; // one delay of the room
-
-    static constexpr int numToneFilters = 5;
-    Biquad toneFilters[2][numToneFilters];
-    Line combs[2][4], diffusers[2][2];
-    float envelope = 0.0f, level = 0.0f, power = 0.0f, duck = 1.0f;
-
     double sr = 48000.0;
     int decimation = 2, tauMin = 0, tauMax = 0, hop = 120, latencySamples = 0, fadeSamples = 192;
     bool quality = false;
@@ -118,7 +102,6 @@ private:
     bool decide(int64_t time, const Params& p);
     void placeGrain(int64_t emitted, const Params& p);
     void placeExtras(int64_t emitted, const Params& p);
-    void shapeTone(float& left, float& right, float amount);
     const Mark* markNear(double time, double reach) const;
 };
 

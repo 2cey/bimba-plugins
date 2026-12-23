@@ -1,4 +1,5 @@
 // Offline renderer using the plugin's DSP. Output is latency-compensated so it lines up with the input.
+#include "../dsp/chain.h"
 #include "../dsp/engine.h"
 #include "../dsp/keydetect.h"
 #include "wav.h"
@@ -29,14 +30,14 @@ int main(int argc, char** argv) {
         std::puts("usage: bimbarender in.wav out.wav [--key C] [--scale minor] [--mode live|quality] [--range low|mid|high]\n"
                   "       [--speed ms] [--amount 0..100] [--humanize 0..100] [--stabilizer 0..100] [--formant st] [--detune cents]\n"
                   "       [--wide 0..100] [--spread 0..100] [--harmony 3up|5up|3down|8down]\n"
-                  "       [--tone 0..100]\n"
+                  "       [--chain 0..100]\n"
                   "   or: bimbarender --detect beat.wav");
         return 2;
     }
     try {
         std::map<std::string, std::string> opt { { "--key", "C" }, { "--scale", "minor" }, { "--mode", "live" }, { "--range", "mid" },
             { "--speed", "0" }, { "--amount", "100" }, { "--humanize", "0" }, { "--stabilizer", "18" }, { "--formant", "0" }, { "--detune", "0" }, { "--wide", "0" }, { "--spread", "60" }, { "--harmony", "none" },
-            { "--tone", "0" } };
+            { "--chain", "0" } };
         for (int i = 3; i < argc; i += 2) {
             if (!opt.count(argv[i])) throw std::runtime_error(std::string("unknown option ") + argv[i]);
             opt[argv[i]] = argv[i + 1];
@@ -49,7 +50,6 @@ int main(int argc, char** argv) {
         const std::map<std::string, bimba::Range> ranges { { "low", bimba::Range::low }, { "mid", bimba::Range::mid }, { "high", bimba::Range::high } };
 
         bimba::Params p;
-        p.tone = std::stof(opt["--tone"]) / 100.0f;
         p.keyRoot = keys.at(opt["--key"]);
         p.scale = scales.at(opt["--scale"]);
         p.wide = std::stof(opt["--wide"]) / 100.0f;
@@ -66,6 +66,20 @@ int main(int argc, char** argv) {
 
         Wav wav = readWav(argv[1]);
         const size_t length = wav.left.size();
+        bimba::ChainParams mix;
+        mix.amount = std::stof(opt["--chain"]) / 100.0f;
+        if (mix.amount > 0.0f) { // as after pressing LEARN VOICE on this take
+            std::vector<float> m(length);
+            for (size_t i = 0; i < length; ++i) m[i] = 0.5f * (wav.left[i] + wav.right[i]);
+            const auto voice = bimba::learnVoice(m.data(), length, wav.sampleRate);
+            if (voice.valid) {
+                mix.gateDb = voice.gateDb;
+                mix.voiceDb = voice.levelDb;
+                mix.toneDb = voice.toneDb;
+                std::printf("learned: level %.1f dB, gate %.1f dB, fixes %+.1f %+.1f %+.1f dB\n", voice.levelDb, voice.gateDb,
+                            voice.toneDb[0], voice.toneDb[1], voice.toneDb[2]);
+            }
+        }
         bimba::Engine engine;
         engine.prepare(wav.sampleRate, ranges.at(opt["--range"]), opt["--mode"] == "quality" ? bimba::Mode::quality : bimba::Mode::live);
         const size_t latency = static_cast<size_t>(engine.latency());
@@ -77,6 +91,9 @@ int main(int argc, char** argv) {
         }
         wav.left.erase(wav.left.begin(), wav.left.begin() + static_cast<std::ptrdiff_t>(latency));
         wav.right.erase(wav.right.begin(), wav.right.begin() + static_cast<std::ptrdiff_t>(latency));
+        bimba::VocalChain chain;
+        chain.prepare(wav.sampleRate);
+        chain.process(wav.left.data(), wav.right.data(), static_cast<int>(length), mix);
         writeWav(argv[2], wav);
         std::printf("%s: %zu samples at %d Hz, latency %.1f ms (compensated)\n", argv[2], length, wav.sampleRate,
                     1000.0 * static_cast<double>(latency) / wav.sampleRate);

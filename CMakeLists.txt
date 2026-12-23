@@ -1,11 +1,11 @@
 cmake_minimum_required(VERSION 3.22)
-project(BimbaTune VERSION 1.1.0 LANGUAGES C CXX)
+project(BimbaTune VERSION 1.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-add_library(bimbadsp STATIC dsp/engine.cpp dsp/keydetect.cpp dsp/tone.cpp)
+add_library(bimbadsp STATIC dsp/engine.cpp dsp/keydetect.cpp dsp/tone.cpp dsp/chain.cpp)
 target_include_directories(bimbadsp PUBLIC dsp)
 if(MSVC)
   target_compile_options(bimbadsp PRIVATE /W4 /fp:fast)
